@@ -1,32 +1,71 @@
-import subprocess
+import cv2
+import numpy as np
+import time
+import picamera
+import picamera.array
 
-# Define the base output filename and directory
-base_filename = "image"
-output_directory = "/path/to/save/images"  # Replace with your desired directory
+# Constants for calibration (replace with your values)
+known_temperatures = [40, 50, 60]
+pixel_values = [100, 150, 200]
 
-# Define the number of images to capture
-num_images = 4
+# Define the calibration function
+def apply_calibration(pixel_value):
+    calibration_mapping = np.polyfit(pixel_values, known_temperatures, 1)
+    temperature_celsius = np.polyval(calibration_mapping, pixel_value)
+    temperature_fahrenheit = (temperature_celsius * 9 / 5) + 32
+    return temperature_fahrenheit
 
-# Run libcamera-vid to capture images
-for i in range(1, num_images + 1):
-    # Construct the output filename
-    output_filename = f"{base_filename}_{i}.jpg"
-    output_path = f"{output_directory}/{output_filename}"
+# Create a Picamera object
+camera = picamera.PiCamera()
+camera.resolution = (640, 480)  # Adjust resolution as needed
 
-    # Define the libcamera-vid command
-    command = [
-        "libcamera-vid",
-        "--width", "1920",
-        "--height", "1080",
-        "--framerate", "50",
-        "-o", "50fps.h264",
-        "--capture-stills", "1",
-        "--output", output_path  # Specify the output filename
-    ]
+# File to store temperature readings
+temperature_log_file = 'temperature_log.csv'
 
-    # Run the command to capture a single image
-    try:
-        subprocess.run(command, check=True, text=True)
-        print(f"Image {i} captured and saved as {output_filename}")
-    except subprocess.CalledProcessError as e:
-        print(f"Error capturing image {i}: {e}")
+# Open the log file in append mode
+with open(temperature_log_file, 'a') as log_file:
+    log_file.write("Timestamp,Temperature (Fahrenheit)\n")  # Write header
+
+# Initialize a timer to read the temperature every 8 seconds
+temperature_read_interval = 8  # seconds
+last_temperature_read_time = time.time()
+
+try:
+    while True:
+        # Capture a frame from the camera
+        with picamera.array.PiRGBArray(camera) as output:
+            camera.capture(output, 'rgb')
+            frame = output.array
+
+        # Calculate the average pixel value from the frame
+        processed_pixel_value = np.mean(frame)
+
+        # Calculate the estimated temperature in Fahrenheit
+        estimated_temperature_fahrenheit = apply_calibration(processed_pixel_value)
+
+        # Display the estimated temperature on the frame
+        text = f"Estimated Temperature: {estimated_temperature_fahrenheit:.2f} °F"
+        cv2.putText(frame, text, (20, 50), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+
+        # Check if it's time to read the temperature and log the reading to the file
+        if time.time() - last_temperature_read_time >= temperature_read_interval:
+            timestamp = time.strftime("%Y%m%d%H%M%S")
+            print(f"Temperature at {timestamp}: {estimated_temperature_fahrenheit:.2f} °F")
+
+            # Log the temperature reading to the file
+            with open(temperature_log_file, 'a') as log_file:
+                log_file.write(f"{timestamp},{estimated_temperature_fahrenheit:.2f}\n")
+
+            last_temperature_read_time = time.time()
+
+        # Display the frame with the temperature information
+        cv2.imshow("Temperature Measurement", frame)
+
+        # Exit the loop by pressing the 'q' key
+        if cv2.waitKey(1) & 0xFF == ord('q'):
+            break
+
+finally:
+    # Release the camera and close the OpenCV window
+    camera.close()
+    cv2.destroyAllWindows()
