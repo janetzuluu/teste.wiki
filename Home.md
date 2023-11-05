@@ -1,6 +1,13 @@
-import cv2
+import subprocess
+import picamera
 import numpy as np
-import time
+import cv2
+
+# Capture video using libcamera-vid command
+video_command = "libcamera-vid --width 1920 --height 1080 --framerate 50 -o -"
+
+# Execute the libcamera-vid command and capture its output
+proc = subprocess.Popen(video_command, shell=True, stdout=subprocess.PIPE)
 
 known_temperatures = [40, 50, 60]
 pixel_values = [100, 150, 200]
@@ -9,22 +16,25 @@ emissivity = 0.95
 calibration_mapping = np.polyfit(pixel_values, known_temperatures, 1)
 
 def apply_calibration(pixel_value):
-
     temperature_celsius = np.polyval(calibration_mapping, pixel_value)
     return temperature_celsius
 
 def celsius_to_fahrenheit(temperature_celsius):
-
     temperature_fahrenheit = (temperature_celsius * 9 / 5) + 32
     return temperature_fahrenheit
-cap = cv2.VideoCapture(0)
-ret, reference_frame = cap.read()
 
-start_time = time.time()
-while time.time() - start_time < 8:
-    ret, frame = cap.read()
-    processed_frame = cv2.absdiff(reference_frame, frame)
-    processed_pixel_value = np.mean(processed_frame)  
+# Initialize the OpenCV window
+cv2.namedWindow("Temperature Measurement")
+
+while True:
+    # Read a frame from the video stream
+    raw_frame = proc.stdout.read(1920 * 1080 * 3)
+    frame = np.fromstring(raw_frame, dtype=np.uint8).reshape((1080, 1920, 3))
+
+    # Preprocess the frame to highlight temperature differences and obtain a pixel value
+    processed_frame = frame  # Replace with your frame preprocessing as needed
+    processed_pixel_value = np.mean(processed_frame)
+
     # Apply the calibration mapping to estimate temperature in Celsius
     estimated_temperature_celsius = apply_calibration(processed_pixel_value)
 
@@ -34,20 +44,12 @@ while time.time() - start_time < 8:
     # Display the estimated temperature in Fahrenheit
     print(f"Estimated Temperature: {estimated_temperature_fahrenheit} °F")
 
-    # Add a bounding box around the region where you are measuring the temperature
-    # Define the coordinates for the top-left and bottom-right corners of the bounding box
-    # Replace these coordinates with your actual values
-    x, y, w, h = 100, 100, 200, 200  # Example coordinates
-    cv2.rectangle(frame, (x, y), (x + w, y + h), (0, 255, 0), 2)  # Green rectangle
-
-    # Display the frame with the bounding box
+    # Show the frame
     cv2.imshow("Temperature Measurement", frame)
-
 
     # Exit the loop by pressing the 'q' key
     if cv2.waitKey(1) & 0xFF == ord('q'):
         break
 
-# Release the camera
-cap.release()
+# Close the OpenCV window
 cv2.destroyAllWindows()
